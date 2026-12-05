@@ -8,7 +8,9 @@ raw/<step>-logs/...      workload logs written during the step: nvbandwidth / nv
 nvbandwidth prints "rank N (host), device D" lines and, per testcase, "Running <key>." followed by a
 description, a header of column labels and one row per GPU (rank). nvloom_cli prints
 "Process NNN (host): device D: ..." lines and, per testcase, "Running <name>", a header, rows, then
-"Min/Avg/Med/Max/Total <name> <value> <unit>". Both are turned into per-GPU outliers against the
+"Min/Avg/Med/Max/Total <name> <value> <unit>". The copy dcgmi mndiag keeps in /var/log/nvidia-dcgm prefixes
+every write with "<date><stdout>:", also in the middle of lines; with an iteration count each testcase runs
+as "<name>_iter_<i>" and the iterations are combined (median per value). Both are turned into per-GPU outliers against the
 median of the rack, and into per-host verdicts.
 """
 
@@ -153,14 +155,38 @@ def parse_nvbandwidth(text):
     return {"ranks": ranks, "tests": tests}
 
 
+MNDIAG_PREFIX = re.compile(r"[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d \d{4}<std(?:out|err)>:")
+ITER = re.compile(r"_iter_\d+$")
+
+
+def _combine_iterations(runs):
+    """One testcase from its iterations: the median of each value; stats and unit from the last run."""
+    if len(runs) == 1:
+        return runs[0]
+    last = dict(runs[-1])
+    rows = []
+    for label, _ in last["rows"]:
+        per = [dict(r["rows"]).get(label) for r in runs]
+        width = max(len(v) for v in per if v is not None)
+        vals = []
+        for c in range(width):
+            got = [v[c] for v in per if v is not None and c < len(v) and v[c] is not None]
+            vals.append(median(got) if got else None)
+        rows.append((label, vals))
+    last["rows"] = rows
+    last["iterations"] = len(runs)
+    return last
+
+
 def parse_nvloom(text):
     """{"procs": {index: (host, device)}, "tests": {name: {"cols", "rows", "unit", "stats", "waived"}}}"""
-    procs, tests = {}, {}
-    lines = [l for l in (text or "").splitlines() if not l.startswith("sleeping for")]
+    procs, runs = {}, {}
+    text = MNDIAG_PREFIX.sub("", text or "")
+    lines = [l for l in text.splitlines() if not l.startswith("sleeping for")]
     i = 0
     while i < len(lines):
         line = lines[i]
-        m = re.match(r"^Process (\d+) \(([^)]*)\): device (\d+)", line)
+        m = re.match(r"^Process +(\d+) \(([^)]*)\): device (\d+)", line)
         if m:
             procs[int(m.group(1))] = (m.group(2), int(m.group(3)))
             i += 1
@@ -169,10 +195,10 @@ def parse_nvloom(text):
         if len(parts) != 2 or parts[0] != "Running":
             i += 1
             continue
-        name = parts[1]
+        name = ITER.sub("", parts[1])
         i += 1
         if i < len(lines) and "WAIVED" in lines[i]:
-            tests[name] = {"waived": True, "cols": [], "rows": [], "unit": "", "stats": {}}
+            runs.setdefault(name, []).append({"waived": True, "cols": [], "rows": [], "unit": "", "stats": {}})
             i += 1
             continue
         if i >= len(lines):
@@ -194,9 +220,9 @@ def parse_nvloom(text):
             elif lines[i].startswith("Running "):
                 break
             i += 1
-        tests[name] = {"waived": False, "cols": cols, "rows": rows, "unit": unit, "stats": stats,
-                       "lower_better": unit in ("ns", "us") or "latency" in name}
-    return {"procs": procs, "tests": tests}
+        runs.setdefault(name, []).append({"waived": False, "cols": cols, "rows": rows, "unit": unit, "stats": stats,
+                                          "lower_better": unit in ("ns", "us") or "latency" in name})
+    return {"procs": procs, "tests": {name: _combine_iterations(r) for name, r in runs.items()}}
 
 
 def _workload_texts(raw, step):
