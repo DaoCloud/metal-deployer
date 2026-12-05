@@ -148,6 +148,23 @@ def parse_health(doc):
     return ((doc.get("body") or {}).get("Overall Health") or {}).get("value")
 
 
+def health_failures(doc):
+    """Names of the leaf entries (subsystems such as "IMEX system") that are not Healthy."""
+    out = []
+
+    def walk(node):
+        for k, v in node.items():
+            if not isinstance(v, dict) or k == "Overall Health":
+                continue
+            if v.get("children"):
+                walk(v["children"])
+            elif v.get("value") not in (None, "Healthy", "Pass"):
+                out.append(k)
+    if isinstance(doc, dict):
+        walk(doc.get("body") or {})
+    return sorted(set(out))
+
+
 def parse(local_dir, cfg, host):
     """Summary fields for one host: {"status", "reason", "metrics", "checks"}."""
     raw = os.path.join(local_dir, "raw")
@@ -210,11 +227,17 @@ def parse(local_dir, cfg, host):
         else:
             put("nvlink", True, "no NVLink output", skip=True)
     if cfg.get("health", True):
-        h = parse_health(_json(_read(os.path.join(raw, "health.json"))))
+        doc = _json(_read(os.path.join(raw, "health.json")))
+        h = parse_health(doc)
+        failed = health_failures(doc)
         if h is None:
             put("health", True, "no health output", skip=True)
+        elif h != "Healthy" and failed == ["IMEX system"] and cfg.get("hostengine", "container") == "container":
+            # The hostengine in the container cannot see the host's nvidia-imex daemon; the imex item checks IMEX.
+            put("health", True, "Overall Health: {} from IMEX system only, not visible to the container "
+                                "hostengine (see the imex item)".format(h))
         else:
-            put("health", h == "Healthy", "Overall Health: " + h)
+            put("health", h == "Healthy", "Overall Health: " + h + (" ({})".format(", ".join(failed)) if failed else ""))
     if (cfg.get("gpu_burn") or {}).get("enabled"):
         put("gpu_burn", True, "gpu_burn is not run by the dcgm item yet", skip=True)
     return {"status": "fail" if problems else "pass", "reason": "; ".join(problems)[:500],
