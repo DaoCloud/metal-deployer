@@ -78,7 +78,7 @@ def deploy():
         print("deploy {} ({}): {}".format(name, addr, p.stdout.decode().strip()))
         if p.returncode != 0:
             sys.exit(1)
-    os.makedirs(arg("-o"), exist_ok=True)
+    os.makedirs(arg("--output-dir"), exist_ok=True)
 
 
 def run():

@@ -45,10 +45,21 @@ echo "config $TESTKIT_SB_CONFIG ${VALUES[*]}"
 echo "hosts: $(grep -c ansible_host "$INV")"
 
 echo "== sb deploy"
-sb deploy -f "$INV" --no-image-pull -i "$TESTKIT_SB_WORKER" -o "$OUT/deploy" || { echo "sb deploy failed"; exit 2; }
+sb deploy -f "$INV" --no-image-pull -i "$TESTKIT_SB_WORKER" --output-dir "$OUT/deploy" || { echo "sb deploy failed"; exit 2; }
+# sb's ssh_config names workers by hostname, but the inventory (and so the MPI hostfile) uses mgmt IPs:
+# add a catch-all with the worker sshd port so mpirun reaches the workers by IP.
+SSH_PORT=$(awk '/^ *Port /{print $2; exit}' "$OUT/deploy/ssh_config" 2>/dev/null)
+if [ -n "$SSH_PORT" ]; then
+    ansible all -i "$INV" -m shell -a "printf 'Host *\\n    Port $SSH_PORT\\n    IdentityFile /root/.ssh/key\\n    StrictHostKeyChecking no\\n' >> ~/sb-workspace/.ssh/config" \
+        > "$OUT/deploy/ssh_config_fix.log" 2>&1 || { echo "cannot add Host * to the workers' ssh_config"; exit 2; }
+fi
 echo "== sb run"
-sb run -f "$INV" --config-file "$CFG" --output-dir "$OUT/run" --get-info "${OVERRIDE[@]}"
+# Relative output dir: workers write under ~/sb-workspace (mounted at /root), which fetch_results pulls back;
+# an absolute path stays inside the worker container. Unique per run so old worker files are not fetched.
+RUN_DIR=run-$(date +%Y%m%d-%H%M%S)-$$
+(cd "$OUT" && sb run -f "$INV" --config-file "$CFG" --output-dir "$RUN_DIR" --get-info "${OVERRIDE[@]}")
 echo $? > "$OUT/run.rc"
+[ -d "$OUT/$RUN_DIR" ] && mv "$OUT/$RUN_DIR" "$OUT/run"
 if [ -n "${TESTKIT_SB_RULE:-}" ] && [ -s "$OUT/run/results-summary.jsonl" ]; then
     sb result summary --data-file "$OUT/run/results-summary.jsonl" --rule-file "$CFG_DIR/$TESTKIT_SB_RULE" \
         --output-file-format md --output-dir "$OUT/summary" > "$OUT/summary.log" 2>&1 || true
