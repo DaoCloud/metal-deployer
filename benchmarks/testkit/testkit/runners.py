@@ -390,7 +390,8 @@ def imex_source():
     try:
         return node_script("imex_fabric_ipc_test.c")
     except OSError:
-        raise NotReady("imex_fabric_ipc_test.c not found next to the node scripts")
+        raise NotReady("imex_fabric_ipc_test.c not found next to the node scripts (node_scripts/ links it from "
+                       "build-iso/scripts/: copy benchmarks/testkit with cp -L or rsync -L, or use the released binary)")
 
 
 def imex_job(ctx, item, cfg, nodes, image):
@@ -502,7 +503,7 @@ def nvlink_steps(item, cfg, hostfile, head):
     if item.id == "nvlink.pairs":
         ap = cfg.get("all_pairs") or {}
         if ap.get("enabled", True):
-            t = int(ap.get("time_to_run", 3600))
+            t = int(ap.get("time_to_run", 14400))
             params = ["mnnvbandwidth.gpuPairs=all", "mnnvbandwidth.time_to_run={}".format(t)]
             steps.append({"name": "pairs", "kind": "pairs", "timeout": t + 600,
                           "argv": base + ["--run", "mnnvbandwidth", "--parameters", ";".join(params)]})

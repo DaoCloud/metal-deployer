@@ -266,7 +266,9 @@ testkit report [--out DIR] [--title T] [--archive] [--results DIR ...]
 
 DCGM 的 Pass 只表示传输完成，不检查带宽；带宽和延迟由 testkit 从 workload 日志解析（nvbandwidth 的 `rank N (host), device D` 与矩阵；nvloom_cli 的 `Process` 行、矩阵与 `Min/Med/Max`）。主机名经各主机的 `hostname` 与 network.yaml 地址映射到 testkit 主机名。组卡片显示步骤、测试用例汇总（最小、中位数、最大、离群 GPU 数）、离群 GPU、离群 GPU 对和错误；每台主机的指标为其最差 GPU 的中位数。
 
-实机待确认：`targetNumPairs=-1` 在 72 GPU 上的耗时（据此调 `time_to_run`）；workload 日志的实际文件名与位置。
+实机待确认：`targetNumPairs=-1` 在 72 GPU 上的耗时（据此调 `bandwidth.time_to_run`）。
+
+实机已确认（GB300 72 GPU）：`gpuPairs=all` 每对约 4.6 秒，2556 对约 3.3 小时，`all_pairs.time_to_run` 默认 14400；NVLoom 的 workload 日志是 `/var/log/nvidia-dcgm/dcgm_mndiag_nvloom_stdout.txt`，dcgmi mndiag 在每次写入前加 `<日期><stdout>:` 前缀（也会出现在行中间），每个测试用例按迭代输出为 `<用例>_iter_<i>`，解析时先去掉前缀，再按 GPU 取各次迭代的中位数。
 
 ### nvshmem：NVSHMEM perftest（L4，可选，默认关闭）
 
@@ -315,7 +317,7 @@ NCCL 网卡校验（`superbench.common.hca_check`，默认 `fail`）：从 Super
 1. 主机侧（`configure: true` 时）：把 rack 的 mgmt 地址列表（rank 顺序）以相同路径、相同内容写到每台主机，执行 `<scripts_dir>/imex-configure.sh --nodes <列表> --expect <台数>`；任一主机失败，整组不启动。
 2. rank 0 主机等待 `nvidia-imex-ctl -N` 显示 `Domain State: UP`（`wait_ready_seconds`），超时则整组记为 error，不启动容器。
 3. 每台主机执行 `imex-check.sh --quiet --level 3`：L0/L1 失败算到该主机；L2/L3 是整个 domain 的状态，只在组上显示。
-4. mpi 模式启动 worker 容器（`images.sb_worker`），rank 0 执行 `node_scripts/imex_bench.sh`：T1 在每个容器内用 mpicc 编译 `imex_fabric_ipc_test.c`（链接自 `build-iso/scripts/`），先跑 2 节点再跑全部节点；T2（2 节点 multinode nvbandwidth）默认关闭，由 `nvlink.pairs` 覆盖整个 rack，`bench.t2_nvbandwidth: true` 可重新打开。
+4. mpi 模式启动 worker 容器（`images.sb_worker`），rank 0 执行 `node_scripts/imex_bench.sh`：T1 在每个容器内用 mpicc 编译 `imex_fabric_ipc_test.c`（`node_scripts/` 下是指向 `build-iso/scripts/` 的符号链接；二进制与 pip 安装会拷入文件，只拷 `benchmarks/testkit` 目录运行时要用 `cp -L` / `rsync -L`，否则 imex 报 `imex_fabric_ipc_test.c not found`），先跑 2 节点再跑全部节点；T2（2 节点 multinode nvbandwidth）默认关闭，由 `nvlink.pairs` 覆盖整个 rack，`bench.t2_nvbandwidth: true` 可重新打开。
 
 报告的组卡片显示连接矩阵、READY、Domain State、T1/T2 结果。柜内 MNNVL 集合通信由 `superbench.nvl_domain` 测试（在 `imex` 之后执行）。
 

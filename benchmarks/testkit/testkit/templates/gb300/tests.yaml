@@ -265,7 +265,8 @@ nvlink:
     scope: rack
     hosts: all
     gate: true
-    all_pairs: {enabled: true, time_to_run: 3600}       # seconds for the whole sequence of pairs
+    all_pairs: {enabled: true, time_to_run: 14400}      # seconds for the whole sequence of pairs
+                                  # (GB300 72 GPUs: about 4.6 s per pair, 2556 pairs take about 3.3 hours)
     bandwidth: {enabled: true, time_to_run: 3600, target_num_pairs: -1, testcases: []}
                                   # -1: all directed pairs (72 GPUs: 5112); empty testcases: memcpy write/read CE
   fabric:                         # L3: NVLoom suites, one after another

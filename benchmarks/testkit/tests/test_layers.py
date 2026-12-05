@@ -497,7 +497,7 @@ class NvlinkFlowTest(unittest.TestCase):
         from testkit.runners import nvlink_steps
         steps = nvlink_steps(BY_ID["nvlink.pairs"], {"bandwidth": {"target_num_pairs": -1, "testcases": ["a", "b"]}},
                              "/s/hosts.txt", "10.0.0.1")
-        self.assertEqual(steps[0]["argv"][-1], "mnnvbandwidth.gpuPairs=all;mnnvbandwidth.time_to_run=3600")
+        self.assertEqual(steps[0]["argv"][-1], "mnnvbandwidth.gpuPairs=all;mnnvbandwidth.time_to_run=14400")
         self.assertEqual(steps[1]["argv"][-2:], ["mnnvbandwidth.time_to_run=3600;mnnvbandwidth.targetNumPairs=-1;"
                                                  "mnnvbandwidth.testcase=a b", "--json"])
         fab = nvlink_steps(BY_ID["nvlink.fabric"], {"suites": ["pairwise", "fabric-stress"],
