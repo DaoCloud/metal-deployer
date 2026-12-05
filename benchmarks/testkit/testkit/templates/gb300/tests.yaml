@@ -248,7 +248,7 @@ imex:
 # ---------------- NVLink, dcgmi mndiag (L3) ----------------
 # Runs on the hosts, not in containers: the rank 0 host of each rack runs "dcgmi mndiag" with the ISO's
 # DCGM multinode packages (datacenter-gpu-manager-4-multinode{,-cuda13}) and Open MPI. While an item
-# runs, nv-hostengine on every host listens on its mgmt address (drop-in in /run, removed afterwards)
+# runs, nv-hostengine on every host listens on all addresses (drop-in in /run, removed afterwards)
 # and rank 0 reaches the other hosts as root with a key made for the run.
 # Outliers: per GPU (median of its row / column) against the median of the rack.
 nvlink:

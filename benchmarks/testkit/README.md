@@ -255,7 +255,7 @@ testkit report [--out DIR] [--title T] [--archive] [--results DIR ...]
 
 用 ISO 预装的 DCGM multinode 包（`datacenter-gpu-manager-4-multinode{,-cuda13}`）在每个 rack 的 rank 0 主机执行 `dcgmi mndiag`，不用容器：
 
-1. 预检时每台主机：检查 `mpirun` 与 `plugin_dir` 下的 `mnnvbandwidth` / `nvloom_cli`；记录 `nvidia-dcgm` 当前是否运行；写入 `/run/systemd/system/nvidia-dcgm.service.d/90-testkit.conf`，让 nv-hostengine 监听本机 mgmt 地址（`-b <mgmt>`，默认只监听 127.0.0.1）并允许以 root 启动 MPI，重启服务并确认 `dcgmi discovery --host <mgmt>` 可连；把本次运行的公钥加入 `authorized_keys`。rank 0 主机另装本次运行的私钥和 `/etc/ssh/ssh_config.d/90-testkit-<run>.conf`，让 Open MPI 以 root 免密 SSH 到组内其他主机。
+1. 预检时每台主机：检查 `mpirun` 与 `plugin_dir` 下的 `mnnvbandwidth` / `nvloom_cli`；记录 `nvidia-dcgm` 当前是否运行；写入 `/run/systemd/system/nvidia-dcgm.service.d/90-testkit.conf`，让 nv-hostengine 监听所有地址（`-b ALL`，默认只监听 127.0.0.1；dcgmi mndiag 经 SSH 隧道连对端的回环地址，127.0.0.1 上的其他客户端如 dcgm-exporter 不受影响）并允许以 root 启动 MPI，重启服务并确认 `dcgmi discovery --host <mgmt>` 可连；把本次运行的公钥加入 `authorized_keys`。rank 0 主机另装本次运行的私钥和 `/etc/ssh/ssh_config.d/90-testkit-<run>.conf`，让 Open MPI 以 root 免密 SSH 到组内其他主机。
 2. rank 0 主机用 `systemd-run` 在后台执行 `node_scripts/nvlink_run.py`，依次运行各步骤，每步的 `dcgmi` 输出、DCGM 在这一步写入 `dcgm_log_dir` 的 workload 日志都保存下来；某一步不是 Pass 时（`stop_on_fail`）跳过后续步骤。testkit 轮询 `done.json`，`testkit cancel`、Ctrl-C 或超时时 `systemctl stop` 该单元（DCGM 收到 SIGTERM 会停止诊断）。
 3. 结束后（包括失败、取消）每台主机删除 drop-in、私钥和 ssh 配置，恢复 `nvidia-dcgm` 原来的运行状态，从 `authorized_keys` 删除公钥。
 
@@ -266,7 +266,7 @@ testkit report [--out DIR] [--title T] [--archive] [--results DIR ...]
 
 DCGM 的 Pass 只表示传输完成，不检查带宽；带宽和延迟由 testkit 从 workload 日志解析（nvbandwidth 的 `rank N (host), device D` 与矩阵；nvloom_cli 的 `Process` 行、矩阵与 `Min/Med/Max`）。主机名经各主机的 `hostname` 与 network.yaml 地址映射到 testkit 主机名。组卡片显示步骤、测试用例汇总（最小、中位数、最大、离群 GPU 数）、离群 GPU、离群 GPU 对和错误；每台主机的指标为其最差 GPU 的中位数。
 
-实机待确认：nv-hostengine 改监听地址后其他依赖 127.0.0.1:5555 的服务（如 dcgm-exporter）在测试期间连不上；`targetNumPairs=-1` 在 72 GPU 上的耗时（据此调 `time_to_run`）；workload 日志的实际文件名与位置。
+实机待确认：`targetNumPairs=-1` 在 72 GPU 上的耗时（据此调 `time_to_run`）；workload 日志的实际文件名与位置。
 
 ### nvshmem：NVSHMEM perftest（L4，可选，默认关闭）
 

@@ -581,7 +581,7 @@ def _host_names(ctx, item_id, nodes):
 def nvlink_job(ctx, item, cfg, nodes):
     """nvlink.* (L3): dcgmi mndiag on the rank 0 host with the hosts' DCGM (multinode packages from the ISO).
 
-    Every host: nv-hostengine listens on its mgmt address while the item runs (systemd drop-in in /run),
+    Every host: nv-hostengine listens on all addresses while the item runs (systemd drop-in in /run),
     and the run's public key is authorized. Rank 0: a run key and ssh_config.d entry let Open MPI reach the
     other hosts as root. All of it is removed afterwards.
     """
