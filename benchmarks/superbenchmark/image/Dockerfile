@@ -19,13 +19,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     vim \
     && rm -rf /var/lib/apt/lists/*
 
-COPY patches/control-node-use-inventory-hosts.patch /tmp/control-node-use-inventory-hosts.patch
+COPY patches/control-node-use-inventory-hosts.patch patches/container-cli.patch /tmp/
 
 WORKDIR /opt/superbenchmark
 
 RUN git clone --branch ${SUPERBENCH_TAG} --depth 1 ${SUPERBENCH_REPO_URL} /opt/superbenchmark
 
-RUN git apply /tmp/control-node-use-inventory-hosts.patch
+RUN git apply /tmp/control-node-use-inventory-hosts.patch && git apply /tmp/container-cli.patch
 
 RUN python -m pip install --retries 10 --timeout 300 .
 

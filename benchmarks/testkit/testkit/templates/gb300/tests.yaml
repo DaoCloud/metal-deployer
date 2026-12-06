@@ -55,6 +55,8 @@ image_pull: registry              # registry: hosts pull; push: copy over ssh (d
 runtime:
   results_dir: ./runs             # local results, relative to this file
   node_results_dir: /var/lib/testkit/runs     # on each host, mounted as /results in test containers
+  container_cli: docker           # docker / nerdctl (containerd without Docker, e.g. Kubernetes nodes)
+  container_namespace: testkit    # nerdctl only: containerd namespace of the images and test containers
   container_args: [--gpus, all, --network, host, --ipc, host, --privileged,
                    --ulimit, memlock=-1, --ulimit, stack=67108864, --shm-size, 64g]
   master_port_base: 29500         # MASTER_PORT = base + group index

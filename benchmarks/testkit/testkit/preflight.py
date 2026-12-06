@@ -1,7 +1,8 @@
 """testkit preflight: check that the hosts are ready for the selected items, without running them.
 
-One ssh session per host runs a shell probe (read only). It checks SSH, the Docker daemon, the
-NVIDIA container runtime, GPUs and driver, the images the items use, leftover test containers, the
+One ssh session per host runs a shell probe (read only). It checks SSH, the container engine (Docker, or
+containerd through nerdctl), the NVIDIA container runtime, GPUs and driver (and that no process uses them,
+e.g. Kubernetes workloads), the images the items use, leftover test containers, the
 host tools some items call, and TCP reachability of the ssh port from a group's rank 0 host to the
 other hosts (SuperBench and nvlink log in from there). With --pull, missing images are fetched as
 "testkit run" would (tests.yaml image_pull).
@@ -13,7 +14,7 @@ import shlex
 from collections import Counter
 
 from testkit import marks
-from testkit.docker import IMAGE_INSPECT, parse_image_info
+from testkit.docker import image_inspect_cmd, parse_image_info, version_cmd
 from testkit.executor import counters_cfg, pmap
 
 q = shlex.quote
@@ -33,6 +34,7 @@ class Need:
         self.tools = {}         # label -> (shell test, [item ids])
         self.peers = {}         # (address, port) -> [item ids], probed from this host
         self.container = False  # some item starts containers here
+        self.gpu = False        # some item uses the GPUs here (containers, nvlink, imex)
 
     def add(self, table, key, item_id):
         ids = table.setdefault(key, [])
@@ -76,7 +78,7 @@ def requirements(cluster, tests, hosts, plans):
             master = needs.get(g.hosts[0].name) if g.hosts else None
             on = members if mode in ("per-node", "mpi") else ([master] if master and mode == "delegate" else [])
             for n in on:
-                n.container = True
+                n.container = n.gpu = True
                 if plan.image:
                     n.add(n.images, plan.image, item.id)
                 elif item.id not in n.unset:
@@ -85,7 +87,7 @@ def requirements(cluster, tests, hosts, plans):
                 worker = (cfg.get("worker_image") if item.section == "sharp" else None) or tests.images.get("sb_worker")
                 for n in members:
                     if worker:
-                        n.container = True
+                        n.container = n.gpu = True
                         n.add(n.images, worker, item.id)
                 if master:
                     for h in g.hosts:
@@ -102,6 +104,7 @@ def requirements(cluster, tests, hosts, plans):
             if item.section == "nvlink":
                 need = "mnnvbandwidth" if item.id == "nvlink.pairs" else "nvloom_cli"
                 for n in members:
+                    n.gpu = True
                     for spec in (_cmd("mpirun"), _cmd("dcgmi"), _unit("nvidia-dcgm"),
                                  _exe(cfg.get("plugin_dir", PLUGIN_DIR) + "/" + need)):
                         n.tool(spec, item.id)
@@ -117,6 +120,7 @@ def requirements(cluster, tests, hosts, plans):
                 if cfg.get("configure", True):
                     specs.append(_exe(scripts + "/imex-configure.sh"))
                 for n in members:
+                    n.gpu = True
                     for spec in specs:
                         n.tool(spec, item.id)
     return needs
@@ -128,8 +132,8 @@ def gpu_runtime_needed(tests):
 
 
 PROBE_HEAD = r"""p() { printf '%s\t%s\n' "$1" "$2"; }
-v=$(docker version --format '{{.Server.Version}}' 2>&1); p docker "$?|$(printf '%s' "$v" | head -n 1)"
-r=$(docker info --format '{{json .Runtimes}}' 2>/dev/null)
+v=$(VERSION 2>&1); p docker "$?|$(printf '%s' "$v" | head -n 1)"
+r=$(CLI info --format '{{json .Runtimes}}' 2>/dev/null)
 case "$r" in
   *'"nvidia"'*) p runtime "docker runtime nvidia" ;;
   *) if command -v nvidia-container-runtime-hook >/dev/null 2>&1; then p runtime nvidia-container-runtime-hook
@@ -139,16 +143,19 @@ case "$r" in
 esac
 if command -v nvidia-smi >/dev/null 2>&1; then
   o=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>&1); p gpu "$?|$(printf '%s' "$o" | tr '\n' ',')"
+  p gpu_procs "$(nvidia-smi --query-compute-apps=pid --format=csv,noheader 2>/dev/null | grep -c '[0-9]')"
 else p gpu "127|nvidia-smi not found"; fi
-p containers "$(docker ps --format '{{.Names}}' 2>/dev/null | grep '^PREFIX' | tr '\n' ' ')"
+systemctl is-active --quiet kubelet 2>/dev/null && p kubelet active
+p containers "$(CLI ps --format '{{.Names}}' 2>/dev/null | grep '^PREFIX' | tr '\n' ' ')"
 """
 
 
-def probe_script(need):
-    lines = [PROBE_HEAD.replace("PREFIX", CONTAINER_PREFIX)]
+def probe_script(need, cli="docker"):
+    head = PROBE_HEAD.replace("PREFIX", CONTAINER_PREFIX).replace("VERSION", version_cmd(cli)).replace("CLI", cli)
+    lines = [head]
     for image in sorted(need.images):
         lines.append("o=$({}{} 2>/dev/null) && p {} \"$o\" || p {} ''".format(
-            IMAGE_INSPECT, q(image), q("image:" + image), q("image:" + image)))
+            image_inspect_cmd(cli), q(image), q("image:" + image), q("image:" + image)))
     for label, (test, _) in sorted(need.tools.items()):
         lines.append("if {}; then p {} ok; else p {} missing; fi".format(test, q("tool:" + label), q("tool:" + label)))
     for addr, port in sorted(need.peers):
@@ -169,7 +176,7 @@ def parse_probe(text):
 
 
 def _probe(ops, need):
-    res = ops.host_run(need.host, "bash -c " + q(probe_script(need)), timeout=120)
+    res = ops.host_run(need.host, "bash -c " + q(probe_script(need, getattr(ops, "cli", "docker"))), timeout=120)
     if not res.ok:
         return None, res.message() or "exit {}".format(res.rc)
     return parse_probe(res.out), ""
@@ -179,7 +186,7 @@ def _fetch(ops, host, image, policy):
     """Get a missing image as testkit run does; returns an error message or ""."""
     if policy == "registry":
         res = ops.pull(host, image)
-        return "" if res.ok else "docker pull failed: " + res.message()
+        return "" if res.ok else "{} pull failed: {}".format(getattr(ops, "name", "docker"), res.message())
     if policy == "push":
         res = ops.push(host, image)
         return "" if res.ok else "push failed: " + res.message()
@@ -198,7 +205,9 @@ def check_host(ops, need, tests, pull=False, gpu_runtime=True):
     r["ssh"] = (OK, "")
     rc, _, version = probe.get("docker", "1|no output").partition("|")
     docker_ok = rc == "0"
-    r["docker"] = (OK, version) if docker_ok else (FAIL, version or "docker not available")
+    name = getattr(ops, "name", "docker")
+    r["docker"] = ((OK, version if name == "docker" else "{} {}".format(name, version)) if docker_ok
+                   else (FAIL, version or name + " not available"))
 
     if need.container and gpu_runtime:
         rt = probe.get("runtime", "")
@@ -213,6 +222,14 @@ def check_host(ops, need, tests, pull=False, gpu_runtime=True):
     else:
         r["_driver"] = drivers[0]
         r["gpu"] = (OK, "{} GPUs, driver {}".format(len(drivers), drivers[0]))
+        procs = int(probe.get("gpu_procs") or 0)
+        if procs and need.gpu:
+            r["gpu"] = (FAIL, "{} process(es) use the GPUs (e.g. Kubernetes workloads); free the GPUs first".format(
+                procs))
+        elif procs:
+            r["gpu"] = (WARN, "{} process(es) use the GPUs; {}".format(procs, r["gpu"][1]))
+        elif probe.get("kubelet") == "active" and need.gpu:
+            r["gpu"] = (WARN, "kubelet is running: cordon the host so no pods start on its GPUs; " + r["gpu"][1])
 
     if docker_ok:
         busy = probe.get("containers", "").split()

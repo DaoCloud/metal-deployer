@@ -12,6 +12,7 @@ import re
 import shlex
 import time
 
+from testkit.docker import container_cli
 from testkit.render import HOSTFILE, render
 
 SSH_DIR = os.path.dirname(HOSTFILE)
@@ -247,7 +248,8 @@ def superbench_job(ctx, item, cfg, nodes, image, worker=None, parser=None):
     bench = cfg.get("benchmarks") or {}
     env = {"TESTKIT_SB_CONFIG": cfg.get("config", ""), "TESTKIT_SB_WORKER": worker,
            "TESTKIT_SB_RULE": cfg.get("rule", ""), "TESTKIT_SB_INCLUDE": ",".join(bench.get("include") or []),
-           "TESTKIT_SB_EXCLUDE": ",".join(bench.get("exclude") or [])}
+           "TESTKIT_SB_EXCLUDE": ",".join(bench.get("exclude") or []),
+           "SB_CONTAINER_CLI": container_cli(tests.runtime)}
     if cfg.get("config_dir"):
         env["TESTKIT_SB_CONFIG_DIR"] = cfg["config_dir"]
     spec = _spec(tests, run_id, item.id, master, image, ["/testkit/sb_run.sh"], env,

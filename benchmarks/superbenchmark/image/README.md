@@ -42,9 +42,9 @@
 
 ## Patch 说明
 
-当前镜像在构建过程中会应用补丁文件：`image/patches/control-node-use-inventory-hosts.patch`。
+当前镜像在构建过程中按顺序应用两个补丁：`image/patches/control-node-use-inventory-hosts.patch`、`image/patches/container-cli.patch`。
 
-该补丁主要包含两类修复：
+第一个补丁主要包含两类修复：
 
 - **兼容新版 pandas**
   - 修复 `result_summary.py` 中 `DataFrame.drop()` 的调用方式，避免新版 pandas 对 `columns=` 和 `axis=` 混用时报错。
@@ -54,6 +54,13 @@
   - 修改 `check_env.yaml` 中节点列表来源，从 `ansible_hostname` 改为直接使用 inventory 中的主机条目。
   - `NODE_RANK` 的计算也从 `ansible_hostname` 切换为 `inventory_hostname`。
   - 这样做的目的是让 MPI/远程执行使用与 Ansible inventory 一致的可达地址，避免节点之间无法解析 `ansible_hostname` 时导致失败。
+
+第二个补丁让 worker 节点上的容器 CLI 可配置：
+
+- **节点只有 containerd、没有 Docker 时使用 nerdctl**
+  - `sb` 读取环境变量 `SB_CONTAINER_CLI`（默认 `docker`），例如 `nerdctl --namespace testkit`；`deploy.yaml`、`check_env.yaml` 和 `sb run` 中原本写死的 `docker` 命令都改用它。
+  - 非 docker 时不挂载 `/var/run/docker.sock`，并用 `run -td` 代替 `run -itd`（nerdctl 不支持 `-i` 与 `-d` 同时使用）。
+  - 未设置时行为与原版一致。testkit 的 `runtime.container_cli: nerdctl` 依赖这个补丁。
 
 ## 构建说明
 
@@ -139,5 +146,6 @@ superbenchmark/
 └── image/
     ├── Dockerfile
     └── patches/
-        └── control-node-use-inventory-hosts.patch
+        ├── control-node-use-inventory-hosts.patch
+        └── container-cli.patch
 ```

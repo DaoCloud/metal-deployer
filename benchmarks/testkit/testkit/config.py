@@ -10,6 +10,8 @@ from testkit.util import ConfigError, Problems, deep_merge, env_str, load_yaml, 
 RUNTIME_DEFAULTS = {
     "results_dir": "./runs",
     "node_results_dir": "/var/lib/testkit/runs",
+    "container_cli": "docker",
+    "container_namespace": "testkit",
     "container_args": ["--gpus", "all", "--network", "host", "--ipc", "host", "--privileged",
                        "--ulimit", "memlock=-1", "--ulimit", "stack=67108864", "--shm-size", "64g"],
     "master_port_base": 29500,

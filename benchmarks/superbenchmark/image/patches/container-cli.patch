@@ -1,0 +1,114 @@
+Container CLI on the nodes from SB_CONTAINER_CLI (default docker), e.g. "nerdctl --namespace testkit"
+for hosts with containerd and no Docker. Applies after control-node-use-inventory-hosts.patch.
+
+diff --git a/superbench/runner/playbooks/check_env.yaml b/superbench/runner/playbooks/check_env.yaml
+index 582a9d7..eed753f 100644
+--- a/superbench/runner/playbooks/check_env.yaml
++++ b/superbench/runner/playbooks/check_env.yaml
+@@ -4,10 +4,11 @@
+   max_fail_percentage: 0
+   vars:
+     container: sb-workspace
++    cli: '{{ container_cli | default("docker") }}'
+     skip: '{{ no_docker | default(false) }}'
+   tasks:
+     - name: Checking container status
+-      shell: docker inspect --format={{ '{{.State.Running}}' }} {{ container }}
++      shell: "{{ cli }} inspect --format={{ '{{.State.Running}}' }} {{ container }}"
+       register: result
+       ignore_errors: true
+       become: yes
+diff --git a/superbench/runner/playbooks/deploy.yaml b/superbench/runner/playbooks/deploy.yaml
+index 4830b97..b35fd89 100644
+--- a/superbench/runner/playbooks/deploy.yaml
++++ b/superbench/runner/playbooks/deploy.yaml
+@@ -57,6 +57,7 @@
+   vars:
+     workspace: '{{ ansible_user_dir }}/sb-workspace'
+     container: sb-workspace
++    cli: '{{ container_cli | default("docker") }}'
+   tasks:
+     - name: Creating Workspace
+       file:
+@@ -84,27 +85,27 @@
+       become: yes
+     - name: Trying to Login Registry
+       shell: |
+-        docker login {{ docker_registry }} --username {{ docker_username }} --password {{ docker_password }}
++        {{ cli }} login {{ docker_registry }} --username {{ docker_username }} --password {{ docker_password }}
+       become: yes
+       when: docker_registry is defined
+       ignore_errors: true
+     - name: Pulling Container Image
+       shell: |
+-        docker pull {{ docker_image }}
++        {{ cli }} pull {{ docker_image }}
+       become: yes
+       when: docker_pull | default(true)
+       throttle: 32
+     - name: Starting Container
+       shell: |
+-        docker rm --force {{ container }} ||: && \
+-        docker run -itd --name={{ container }} \
++        {{ cli }} rm --force {{ container }} ||: && \
++        {{ cli }} run {{ '-itd' if cli == 'docker' else '-td' }} --name={{ container }} \
+           --privileged --net=host --ipc=host \
+           {{ '--gpus=all' if nvidia_gpu_exist else '' }} \
+           {{ '--security-opt seccomp=unconfined --group-add video --device=/dev/kfd --device=/dev/dri --cap-add=SYS_PTRACE --shm-size=16G' if amd_gpu_exist else '' }} \
+           -w /root -v {{ workspace }}:/root -v /mnt:/mnt \
+-          -v /var/run/docker.sock:/var/run/docker.sock \
++          {{ '-v /var/run/docker.sock:/var/run/docker.sock' if cli == 'docker' else '' }} \
+           --entrypoint /bin/bash {{ docker_image }} && \
+-        docker exec {{ container }} bash -c \
++        {{ cli }} exec {{ container }} bash -c \
+           "chown -R root:root ~ && \
+           sed -i 's/[# ]*Port.*/Port {{ ssh_port }}/g' /etc/ssh/sshd_config && \
+           service ssh restart && sb help"
+diff --git a/superbench/runner/runner.py b/superbench/runner/runner.py
+index adf9561..9dff136 100644
+--- a/superbench/runner/runner.py
++++ b/superbench/runner/runner.py
+@@ -22,6 +22,9 @@
+ from superbench.benchmarks import ReduceType, Reducer
+ from superbench.monitor import MonitorRecord
+ 
++# Container CLI on the nodes, e.g. "nerdctl --namespace testkit" on hosts with containerd and no Docker.
++CONTAINER_CLI = os.environ.get('SB_CONTAINER_CLI') or 'docker'
++
+ AnsibleClient = LazyImport('superbench.runner.ansible', 'AnsibleClient')
+ 
+ 
+@@ -188,6 +191,7 @@ def deploy(self):    # pragma: no cover
+             'output_dir': str(self._output_path),
+             'docker_image': self._docker_config.image,
+             'docker_pull': bool(self._docker_config.pull),
++            'container_cli': CONTAINER_CLI,
+         }
+         if bool(self._docker_config.username) and bool(self._docker_config.password):
+             extravars.update(
+@@ -205,7 +209,7 @@ def run_sys_info(self):
+ 
+         logger.info('Runner is going to get node system info.')
+ 
+-        fcmd = "docker exec sb-workspace bash -lc '{command}'"
++        fcmd = CONTAINER_CLI + " exec sb-workspace bash -lc '{command}'"
+ 
+         if 'skip' not in self._docker_config:
+             self._docker_config.skip = False
+@@ -230,6 +234,7 @@ def check_env(self):    # pragma: no cover
+                 extravars={
+                     'no_docker': False if 'skip' not in self._docker_config else self._docker_config.skip,
+                     'output_dir': str(self._output_path),
++                    'container_cli': CONTAINER_CLI,
+                     'env': '\n'.join(f'{k}={v}' for k, v in self._sb_config.superbench.env.items()),
+                 }
+             )
+@@ -462,7 +467,7 @@ def _run_proc(self, benchmark_name, mode, vars):
+                 envvar = f'{k}={str(v).format(proc_rank=mode.proc_rank, proc_num=mode.proc_num)}'
+                 env_list += f' -e {envvar}' if not self._docker_config.skip else f' && export {envvar}'
+ 
+-        fcmd = "docker exec {env_list} sb-workspace bash -lc '{command}'"
++        fcmd = CONTAINER_CLI + " exec {env_list} sb-workspace bash -lc '{command}'"
+         if self._docker_config.skip:
+             fcmd = "bash -c '{env_list} && cd $SB_WORKSPACE && {command}'"
+         ansible_runner_config = self._ansible_client.get_shell_config(

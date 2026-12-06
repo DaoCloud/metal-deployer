@@ -199,7 +199,7 @@ def cmd_preflight(args):
     if not args.json:
         for msg in problems.warnings:
             print("warning: " + msg)
-    return preflight.run(cluster, tests, hosts, plans, DockerOps(cluster.ssh), pull=args.pull, as_json=args.json,
+    return preflight.run(cluster, tests, hosts, plans, DockerOps(cluster.ssh, runtime=tests.runtime), pull=args.pull, as_json=args.json,
                          out=lambda m: print(m, flush=True))
 
 
@@ -228,7 +228,7 @@ def cmd_run(args):
     for msg in problems.warnings:
         print("warning: " + msg)
     try:
-        _, code = run_items(cluster, tests, args.items, args.hosts, args.exclude, DockerOps(cluster.ssh),
+        _, code = run_items(cluster, tests, args.items, args.hosts, args.exclude, DockerOps(cluster.ssh, runtime=tests.runtime),
                             force=args.force, out=lambda m: print(m, flush=True), start_from=args.start_from,
                             gate=not args.no_gate)
     except SelectionError as e:
@@ -306,7 +306,7 @@ def main(argv=None):
             return runs.status(tests, cluster, host=args.host)
         if args.command == "logs":
             from testkit.docker import DockerOps
-            ops = {"cluster": cluster, "docker": DockerOps(cluster.ssh)} if args.follow else None
+            ops = {"cluster": cluster, "docker": DockerOps(cluster.ssh, runtime=tests.runtime)} if args.follow else None
             return runs.logs(tests, args.run_id, host=args.host, item=args.item, follow=args.follow, ops=ops)
         if args.command == "nic":
             return cmd_nic(args, cluster, tests)
@@ -326,7 +326,7 @@ def main(argv=None):
             return 0
         if args.command == "cancel":
             from testkit.docker import DockerOps
-            return runs.cancel(tests, cluster, args.run_id, DockerOps(cluster.ssh))
+            return runs.cancel(tests, cluster, args.run_id, DockerOps(cluster.ssh, runtime=tests.runtime))
     except ConfigError as e:
         print("error: " + str(e))
         return 1
