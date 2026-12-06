@@ -152,10 +152,14 @@ def parse_nvlink_errors(text):
     return out
 
 
+# SGR escape sequences: newer drivers (615 on GB300) underline the nvidia-smi topo -p2p header.
+ANSI_SGR = re.compile(r"\x1b\[[0-9;]*m")
+
+
 def parse_p2p(text):
     """(labels, rows) from nvidia-smi topo -p2p n; rows[i][j] is "X", "OK", "NS", ..."""
     labels, rows = [], []
-    for line in (text or "").splitlines():
+    for line in ANSI_SGR.sub("", text or "").splitlines():
         parts = line.split()
         if not parts:
             continue

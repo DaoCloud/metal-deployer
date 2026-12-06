@@ -100,6 +100,10 @@ class LinksParserTest(unittest.TestCase):
         self.assertEqual(bad["status"], "fail")
         self.assertIn("GPU0 17/18 up (down: 7)", bad["checks"]["nvlink_up"]["reason"])
         self.assertIn("GPU2->GPU3 NS", bad["checks"]["p2p"]["reason"])
+        underlined = snap(p2p="NS")
+        underlined["smi"]["p2p"] = underlined["smi"]["p2p"].replace("\tGPU0", "\t\x1b[4mGPU0").replace(
+            "GPU3\t\n", "GPU3\t\x1b[0m\n", 1)
+        self.assertIn("GPU2->GPU3 NS", links.state_checks(underlined, {}, Host())["checks"]["p2p"]["reason"])
         self.assertIn("mlx5_0/1 (rail 0) 1: DOWN", bad["checks"]["ib_active"]["reason"])
         self.assertEqual(bad["checks"]["ib_rate"]["result"], "fail")
         slow = snap(status=NVLINK_S.replace("Link 3: 50 GB/s", "Link 3: 25 GB/s"))
