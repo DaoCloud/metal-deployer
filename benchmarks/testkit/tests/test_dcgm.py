@@ -117,6 +117,22 @@ class DcgmParseTest(unittest.TestCase):
         self.assertEqual(c["health"]["result"], "fail")
         self.assertEqual(out["metrics"]["ecc_uncorrectable"]["value"], 1)
 
+    def test_health_imex_only_in_container_mode(self):
+        def health(*subsystems):
+            errors = {name: {"value": "Failure", "overflow": ["IMEX daemon status is -3 (not READY)"]}
+                      for name in subsystems}
+            return json.dumps({"body": {"None": {"children": {"0": {"children": {"Errors": {"children": errors}},
+                                                                     "value": "Failure"}}},
+                                        "Overall Health": {"value": "Failure"}}})
+        files = {"diag.json": DIAG_PASS, "nvidia-smi-q.txt": SMI, "nvlink.txt": NVLINK}
+        out = self.run_parse(dict(files, **{"health.json": health("IMEX system")}))
+        self.assertEqual(out["checks"]["health"]["result"], "pass", out["reason"])
+        self.assertIn("IMEX system only", out["checks"]["health"]["reason"])
+        out = self.run_parse(dict(files, **{"health.json": health("IMEX system")}), {"hostengine": "host"})
+        self.assertEqual(out["checks"]["health"]["result"], "fail")
+        out = self.run_parse(dict(files, **{"health.json": health("IMEX system", "PCIe system")}))
+        self.assertEqual(out["checks"]["health"]["reason"], "Overall Health: Failure (IMEX system, PCIe system)")
+
     def test_runtime_error_and_missing_output(self):
         out = self.run_parse({"diag.json": DIAG_ERROR, "nvidia-smi-q.txt": smi(count=3)})
         self.assertEqual(out["checks"]["diag"]["reason"], "Error: No available testing entities.")

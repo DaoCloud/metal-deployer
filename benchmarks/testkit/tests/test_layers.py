@@ -143,6 +143,23 @@ def nvloom_text(hosts, low=None, gpus=4):
     return "\n".join(lines)
 
 
+def mndiag_nvloom_log(hosts, low=None, gpus=4, iters=3):
+    """nvloom_cli gpu_to_rack output as dcgmi mndiag keeps it: "<date><stdout>:" before every write,
+    also in the middle of lines, and one "<name>_iter_<i>" testcase per iteration."""
+    ts = "Sat Dec  5 05:56:30 2026<stdout>:"
+    n = len(hosts) * gpus
+    name = "gpu_to_rack_device_to_device_unidir_write_ce"
+    lines = ["nvloom_cli 2.0.0"]
+    lines += ["Process {:2d} ({}{}): device {}: NVIDIA GB300; rackGuid: 2021".format(p, hosts[p // gpus], ts, p % gpus)
+              for p in range(n)]
+    for it in range(iters):
+        lines += ["", "Running {}_iter_{}".format(name, it), "\t2021\t"]
+        lines += ["{}\t{}\t".format(r, "500.00" if r == low and it else "776.00") for r in range(n)]
+        lines += ["", "Min {} 500.00{} GB/s".format(name, ts), "Max {} {}776.00 GB/s".format(name, ts),
+                  "", "Done {}_iter_{}".format(name, it)]
+    return "".join(ts + l + "\n" for l in lines)
+
+
 PAIRS_OK = """Successfully ran the multi-node diagnostic.
 +---------------------------+------------------------------------------------+
 | Metadata                  |                                                |
@@ -211,6 +228,14 @@ class NvlinkParserTest(unittest.TestCase):
         t = p["tests"]["pairwise_device_to_device_write_sm"]
         self.assertEqual(t["stats"]["med"], 700.0)
         a = nvlink.analyse_matrix("pw", t, p["procs"], NAMES, 10)
+        self.assertEqual([g for s, g, _, _ in a["bad_gpus"] if s == "src"], [H3 + ":GPU1"])
+
+    def test_nvloom_mndiag_log(self):
+        p = nvlink.parse_nvloom(mndiag_nvloom_log(["node-a", "node-b", "node-c"], low=9))
+        self.assertEqual(p["procs"][9], ("node-c", 1))
+        t = p["tests"]["gpu_to_rack_device_to_device_unidir_write_ce"]
+        self.assertEqual((t["iterations"], len(t["rows"]), t["stats"]["max"]), (3, 12, 776.0))
+        a = nvlink.analyse_matrix("rack", t, p["procs"], NAMES, 10)
         self.assertEqual([g for s, g, _, _ in a["bad_gpus"] if s == "src"], [H3 + ":GPU1"])
 
     def write(self, d, steps, files):
@@ -472,7 +497,7 @@ class NvlinkFlowTest(unittest.TestCase):
         from testkit.runners import nvlink_steps
         steps = nvlink_steps(BY_ID["nvlink.pairs"], {"bandwidth": {"target_num_pairs": -1, "testcases": ["a", "b"]}},
                              "/s/hosts.txt", "10.0.0.1")
-        self.assertEqual(steps[0]["argv"][-1], "mnnvbandwidth.gpuPairs=all;mnnvbandwidth.time_to_run=3600")
+        self.assertEqual(steps[0]["argv"][-1], "mnnvbandwidth.gpuPairs=all;mnnvbandwidth.time_to_run=14400")
         self.assertEqual(steps[1]["argv"][-2:], ["mnnvbandwidth.time_to_run=3600;mnnvbandwidth.targetNumPairs=-1;"
                                                  "mnnvbandwidth.testcase=a b", "--json"])
         fab = nvlink_steps(BY_ID["nvlink.fabric"], {"suites": ["pairwise", "fabric-stress"],
