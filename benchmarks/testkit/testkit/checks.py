@@ -1,5 +1,7 @@
 """Cross-checks of tests.yaml against the hosts of network.yaml."""
 
+import re
+
 from testkit.items import ITEMS, NEEDS_IMEX, known_selector
 from testkit.render import unknown_vars
 from testkit.selection import SelectionError, build_groups
@@ -33,6 +35,11 @@ def check_tests(tests, cluster, problems):
         problems.error("runtime.group_order must be serial or parallel")
     if not isinstance(rt.get("container_args"), list):
         problems.error("runtime.container_args must be a list")
+    if rt.get("container_cli") not in ("docker", "nerdctl"):
+        problems.error("runtime.container_cli must be docker or nerdctl")
+    elif rt["container_cli"] == "nerdctl" and not re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                                                            str(rt.get("container_namespace") or "")):
+        problems.error("runtime.container_namespace must be a containerd namespace name")
     bad = unknown_vars(tests.common_env)
     if bad:
         problems.error("common_env: unknown template variables {}".format(sorted(bad)))

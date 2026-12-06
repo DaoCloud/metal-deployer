@@ -9,6 +9,8 @@
 #      TESTKIT_SB_WORKER      worker image already present on every host (sb deploy --no-image-pull)
 #      TESTKIT_SB_INCLUDE / TESTKIT_SB_EXCLUDE   comma-separated benchmark names (empty: all enabled ones)
 #      TESTKIT_SB_OVERRIDES   space separated extra key=value config overrides
+#      SB_CONTAINER_CLI       container CLI on the workers (runtime.container_cli), e.g. "nerdctl --namespace testkit";
+#                             read by sb (sbcli image with patches/container-cli.patch)
 # Exit: 0 when sb produced results (benchmark failures are judged by testkit), 2 otherwise.
 set -u
 OUT=/results/sb
@@ -17,6 +19,12 @@ CFG="$CFG_DIR/$TESTKIT_SB_CONFIG"
 INV=/testkit/inventory
 mkdir -p "$OUT"
 [ -f "$CFG" ] || { echo "config not found: $CFG"; exit 2; }
+if [ "${SB_CONTAINER_CLI:-docker}" != docker ] && ! grep -rqs SB_CONTAINER_CLI \
+        "$(python3 -c 'import os, superbench; print(os.path.dirname(superbench.__file__))' 2>/dev/null)/runner/runner.py"; then
+    echo "this sbcli image runs docker on the workers; runtime.container_cli needs an sbcli image built with"
+    echo "patches/container-cli.patch (benchmarks/superbenchmark/image)"
+    exit 2
+fi
 cp "$CFG" "$OUT/"
 
 # Benchmark selection: rewrite superbench.enable from include/exclude.

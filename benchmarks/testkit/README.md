@@ -14,7 +14,11 @@
 | 直接运行 | Python ≥ 3.8、PyYAML、`ssh`；可选 `ssh-keygen`（mpi 模式）、`rsync`、`sb` | `pip install ./benchmarks/testkit` 后使用 `testkit`；开发时也可 `cd benchmarks/testkit && python3 -m testkit` |
 | 容器 | 能运行容器即可 | testkit 镜像内含 testkit、`sb` 与 GB300 配置（P9 提供） |
 
-本机不需要 Docker：测试容器都经 `ssh <节点> docker ...` 在节点上启动。
+本机不需要 Docker：测试容器都经 `ssh <节点> docker ...` 在节点上启动（`image_pull: push` 时本机用 `docker save`）。
+
+节点上没有 Docker、只有 containerd 时（例如已加入 Kubernetes 的节点），在 tests.yaml 设 `runtime.container_cli: nerdctl`：所有容器操作改用 `nerdctl --namespace <runtime.container_namespace>`（默认 `testkit`，与 kubelet 的 `k8s.io` 分开，镜像不会被 kubelet 回收）。镜像要导入这个 namespace（`image_pull: registry` 时 testkit 会 `nerdctl pull`；原先由 Docker 导入、Docker 卸载后留在 containerd 的镜像在 `moby` namespace，可把 `container_namespace` 设为 `moby` 直接使用）。`--gpus all` 由 nerdctl 经 `nvidia-container-cli` 注入，也可在 `container_args` 中改用 CDI（`--device nvidia.com/gpu=all`）。SuperBench 与 SHARP 的 worker 由 `sb deploy` 启动，需要用带 `patches/container-cli.patch` 的 sbcli 镜像（`benchmarks/superbenchmark/image`），testkit 通过 `SB_CONTAINER_CLI` 把同一 CLI 传给 sb；旧镜像会直接报错退出。
+
+在 Kubernetes 节点上测试前先 cordon（并迁走占用 GPU 的 Pod）：preflight 发现 GPU 上有进程时判 FAIL，kubelet 在运行时 warn。`imex`、`dcgm` 两项会与 Kubernetes 管理的 IMEX（DRA compute-domain）和 dcgm-exporter 冲突，不建议在这类节点上运行。
 
 ## 配置文件
 
@@ -105,9 +109,9 @@ testkit preflight --json
 | 检查 | 内容 | 不满足时 |
 |---|---|---|
 | ssh | 按 `TESTKIT_SSH_PORT` 与 SSH 配置免密登录 | FAIL，其余检查跳过（`-`） |
-| docker | Docker daemon 可用，记录版本 | FAIL |
+| docker | 容器引擎可用（`runtime.container_cli`：Docker daemon，或 nerdctl 连得上 containerd），记录版本 | FAIL |
 | runtime | `container_args` 含 `--gpus` 时：docker 有 nvidia runtime，或装有 nvidia-container-toolkit（hook/cli/CDI） | FAIL |
-| gpu | `nvidia-smi` 看到的 GPU 数等于主机 `gpus`；驱动版本与多数主机不一致时 warn | FAIL / warn |
+| gpu | `nvidia-smi` 看到的 GPU 数等于主机 `gpus`；驱动版本与多数主机不一致时 warn；GPU 上有进程（如 Kubernetes 负载）时，用到 GPU 的项（容器、`nvlink.*`、`imex`）FAIL，其余 warn；kubelet 在运行时 warn（先 cordon） | FAIL / warn |
 | images | 所选测试项在这台主机上用到的镜像都在（delegate 项的 sbcli 只查 rank 0，sb_worker 查组内每台）；digest 与多数主机不一致时 warn | FAIL / warn |
 | containers | 没有残留的 `acc-` 测试容器在运行 | FAIL |
 | tools | 测试项在主机上直接调用的工具：计数器与 `links` 的 python3、`mlxlink`；`nvlink.*` 的 mpirun、dcgmi、nvidia-dcgm 服务、DCGM 插件，rank 0 的 systemd-run；`imex` 的 nvidia-imex-ctl 与 IMEX 脚本；`dcgm` 主机模式的 nvidia-dcgm 服务 | FAIL，并写明哪一项需要 |

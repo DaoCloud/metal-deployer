@@ -305,14 +305,15 @@ class GroupRunner:
             host = self.hosts[host_name].host
             res = self.ops.ping(host)
             if not res.ok:
-                return host_name, "ssh/docker not available: " + res.message()
+                return host_name, "ssh/{} not available: {}".format(getattr(self.ops, "name", "docker"), res.message())
             images = {s.image for s in specs.get(host_name, [])} | set(self.job.host_images)
             for image in sorted(images):
                 present, digest = self.ops.image_info(host, image)
                 if not present and pull == "registry":
                     res = self.ops.pull(host, image)
                     if not res.ok:
-                        return host_name, "docker pull {} failed: {}".format(image, res.message())
+                        return host_name, "{} pull {} failed: {}".format(getattr(self.ops, "name", "docker"), image,
+                                                                          res.message())
                 elif not present and pull == "push":
                     res = self.ops.push(host, image)
                     if not res.ok:
@@ -407,7 +408,8 @@ class GroupRunner:
                 self.started.append(spec)
             else:
                 ok = False
-                self.set(spec.host.name, "error", "docker run failed: " + res.message(), fault=True)
+                self.set(spec.host.name, "error", "{} run failed: {}".format(getattr(self.ops, "name", "docker"),
+                                                                             res.message()), fault=True)
                 self.first_failed = self.first_failed or spec.host.name
         if not ok and self.ctx.cancelled():
             self.result.clear()

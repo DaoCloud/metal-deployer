@@ -20,6 +20,7 @@ class FakeOps:
         self.pull_ok = pull_ok
         self.pulled = []
         self.have = {}
+        self.commands = []
 
     def b(self, host, key, default=None):
         return self.behave.get(host.name, {}).get(key, default)
@@ -27,9 +28,13 @@ class FakeOps:
     def host_run(self, host, command, timeout=300):
         if self.b(host, "down"):
             return Result(255, "", "ssh: connect to host port 22: Connection refused")
+        self.commands.append(command)
         lines = ["docker\t0|29.1", "runtime\tdocker runtime nvidia",
                  "gpu\t0|" + ",".join([self.b(host, "driver", "580.1")] * self.b(host, "gpus", 4)),
+                 "gpu_procs\t{}".format(self.b(host, "gpu_procs", 0)),
                  "containers\t" + " ".join(self.b(host, "busy", []))]
+        if self.b(host, "kubelet"):
+            lines.append("kubelet\tactive")
         for image in re.findall(r"p '?image:([^'\s]+)", command):
             if image not in self.b(host, "no_image", []) or image in self.have.get(host.name, []):
                 lines.append("image:{}\tsha256:id|[\"{}@{}\"]".format(image, image.split(":")[0],
@@ -128,6 +133,26 @@ class PreflightTest(unittest.TestCase):
         code, out, _, _ = self.check(FakeOps(behave, pull_ok=False), pull=True)
         self.assertEqual(code, 1)
         self.assertIn("docker pull failed: pull denied", out)
+
+    def test_busy_gpus_and_kubelet(self):
+        ops = FakeOps({"gb300-r1-t01": {"gpu_procs": 4}, "gb300-r1-t02": {"kubelet": True}})
+        code, _, results, _ = self.check(ops)
+        self.assertEqual(code, 1)
+        self.assertEqual(results["gb300-r1-t01"]["gpu"][0], "FAIL")
+        self.assertIn("4 process(es) use the GPUs", results["gb300-r1-t01"]["gpu"][1])
+        self.assertEqual(results["gb300-r1-t02"]["gpu"][0], "warn")
+        self.assertIn("cordon", results["gb300-r1-t02"]["gpu"][1])
+
+    def test_nerdctl_probe(self):
+        ops = FakeOps()
+        ops.cli, ops.name = "nerdctl --namespace testkit", "nerdctl"
+        _, _, results, _ = self.check(ops)
+        probe = ops.commands[0]
+        self.assertIn("nerdctl --namespace testkit info --format", probe)
+        self.assertIn("nerdctl --namespace testkit ps --format", probe)
+        self.assertIn("nerdctl --namespace testkit image inspect", probe)
+        self.assertNotRegex(probe, r"docker (version|info|ps|image)")
+        self.assertEqual(results["gb300-r1-t01"]["docker"], ("ok", "nerdctl 29.1"))
 
     def test_table_uses_icons_and_stays_aligned(self):
         ops = FakeOps({"gb300-r1-t02": {"no_tool": ["mpirun"]}, "gb300-r1-t03": {"driver": "580.2"}})

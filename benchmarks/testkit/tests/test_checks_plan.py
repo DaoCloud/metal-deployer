@@ -69,6 +69,12 @@ class ChecksTest(unittest.TestCase):
         self.assertIn("runtime.group_order must be serial or parallel", errors)
         self.assertIn("dcgm: scope must be node, rack or group", errors)
 
+    def test_container_cli(self):
+        self.ws.edit("tests.yaml", "  group_order: serial", "  group_order: serial\n  container_cli: podman")
+        self.assertIn("runtime.container_cli must be docker or nerdctl", self.errors().errors)
+        self.ws.edit("tests.yaml", "container_cli: podman", "container_cli: nerdctl\n  container_namespace: 'a b'")
+        self.assertIn("runtime.container_namespace must be a containerd namespace name", self.errors().errors)
+
     def test_warnings(self):
         self.ws.edit("tests.yaml", "imex:\n  enabled: true", "imex:\n  enabled: false")
         self.ws.edit("tests.yaml", "  scale_out:                      # IB SHARP across racks; needs >= 2 racks and SHARP AM in UFM\n    enabled: false",

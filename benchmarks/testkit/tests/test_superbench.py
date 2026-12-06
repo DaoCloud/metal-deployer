@@ -166,6 +166,18 @@ class DelegateTest(unittest.TestCase):
         self.assertEqual(r["values"]["lat_cpu-to-cpu"][3][k], 2.1)
         self.assertIn("rdma", [i["id"] for i in data["items"]])
 
+    def test_container_cli_reaches_sb(self):
+        behave = {HOSTS[0]: {"files": {"sb/run/results-summary.jsonl": multi_lines()}}}
+        self.ws.write("tests.yaml", TESTS % {"single": "false", "rack": "true"})
+        self.ws.edit("tests.yaml", "runtime: {", "runtime: {container_cli: nerdctl, ")
+        cluster, tests, problems = load_both(self.ws.network, self.ws.tests)
+        self.assertEqual(problems.errors, [])
+        ops, seen = FakeOps(behave), []
+        run = ops.run
+        ops.run = lambda host, args: seen.append(args) or run(host, args)
+        run_items(cluster, tests, [], None, None, ops, out=self.lines.append)
+        self.assertIn("SB_CONTAINER_CLI=nerdctl --namespace testkit", seen[0])
+
     def test_missing_worker_image_stops_group(self):
         behave = {HOSTS[2]: {"no_image": True}}
         cluster, tests, ops, run_id, code = self.run_("false", "true", behave)
