@@ -581,7 +581,7 @@ def _host_names(ctx, item_id, nodes):
 def nvlink_job(ctx, item, cfg, nodes):
     """nvlink.* (L3): dcgmi mndiag on the rank 0 host with the hosts' DCGM (multinode packages from the ISO).
 
-    Every host: nv-hostengine listens on its mgmt address while the item runs (systemd drop-in in /run),
+    Every host: nv-hostengine listens on all addresses while the item runs (systemd drop-in in /run),
     and the run's public key is authorized. Rank 0: a run key and ssh_config.d entry let Open MPI reach the
     other hosts as root. All of it is removed afterwards.
     """
@@ -612,8 +612,9 @@ def nvlink_job(ctx, item, cfg, nodes):
     ssh_port = int(ctx.cluster.ssh.get("port", 22))
     files = []
     for n in nodes:
-        dropin = ("[Service]\nExecStart=\nExecStart={} -b {}{}\nEnvironment=\"DCGM_MPIRUN_ALLOW_RUN_AS_ROOT=1\"\n"
-                  .format(hostengine, n.host.mgmt_ip, "" if port == 5555 else " -p {}".format(port)))
+        # mndiag reaches remote hostengines through ssh tunnels to their loopback, so bind all addresses.
+        dropin = ("[Service]\nExecStart=\nExecStart={} -b ALL{}\nEnvironment=\"DCGM_MPIRUN_ALLOW_RUN_AS_ROOT=1\"\n"
+                  .format(hostengine, "" if port == 5555 else " -p {}".format(port)))
         files += [(n.host, share + "/bind", n.host.mgmt_ip + "\n", "644"), (n.host, share + "/dropin.conf", dropin, "644")]
     files += [(master.host, share + "/hosts.txt", hostfile, "644"),
               (master.host, share + "/nvlink_run.py", node_script("nvlink_run.py"), "755"),
